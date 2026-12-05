@@ -1,5 +1,8 @@
 #!/bin/sh
-# Steam Launch Options: "<install>/hell2modding-launch.sh" %command%
+# Steam Launch Options: "<game folder>/hell2modding-launch.sh" %command%
+# Install: put this script and libhell2modding.dylib next to Hades II.app.
+# Mods default to ReturnOfModding/ next to this script, as on Windows.
+# Without the dylib the game starts vanilla.
 
 install_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 dylib="$install_dir/libhell2modding.dylib"

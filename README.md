@@ -24,6 +24,22 @@ It also uses [lovely-lib](https://github.com/xiaoxiao921/lovely-lib), a library 
 
 - To uninstall the mod loader or revert to a vanilla experience without mods, you can simply rename or delete the `d3d12.dll` file.
 
+## Manual Installation (macOS, Apple Silicon, Steam)
+
+- Place `libhell2modding.dylib` and `hell2modding-launch.sh` next to `Hades II.app`, in the game's `Hades II` folder (Steam > Hades II > Manage > Browse local files).
+
+- In Steam, open Hades II > Properties > General > Launch Options and paste the line below, with the path to your game folder. Keep the quotes and `%command%`. This is needed once: macOS has no file the game loads on its own, so Steam has to start the game through the script.
+
+  `"/path/to/Hades II/hell2modding-launch.sh" %command%`
+
+- Mods go in the `ReturnOfModding` folder next to the game (`plugins` and `plugins_data`), as on Windows.
+
+- Press F8 in-game to open the mod menu. On Mac keyboards F8 is usually a media key, so press Fn+F8.
+
+- To uninstall the mod loader or revert to a vanilla experience without mods, you can simply rename or delete the `libhell2modding.dylib` file. The game then starts vanilla. You can also clear the Launch Options.
+
+- After a game update the loader turns itself off until a matching build is released, and the game runs vanilla.
+
 ## Creating mods
 
 - [Checkout the template created by the modding community](https://github.com/SGG-Modding/Hades2ModTemplate)
