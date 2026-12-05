@@ -37,8 +37,8 @@ if(NOT LOVELY_LIB)
 
     FetchContent_Declare(
         lovely_lib
-        GIT_REPOSITORY https://github.com/xiaoxiao921/lovely-lib.git
-        GIT_TAG 19f5a98430bd09a6a0e337cd9e62d189b9c43f6a
+        GIT_REPOSITORY https://github.com/kxgcayh/lovely-lib.git
+        GIT_TAG 2bd25909e86db6f981eb421474a14abc6bfe28c5
     )
     FetchContent_MakeAvailable(corrosion lovely_lib)
 
