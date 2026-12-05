@@ -1,0 +1,13 @@
+[manifest]
+version = "1.0.0"
+dump_lua = true
+priority = 0
+
+[[patches]]
+[patches.pattern]
+target = "Main.lua"
+pattern = "-- global timers"
+position = "before"
+payload = 'if rom and rom.log then rom.log.info("H2M-LOVELY-OK") end'
+match_indent = false
+times = 1

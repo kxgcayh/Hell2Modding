@@ -22,6 +22,7 @@
 #ifdef H2M_GAME_SMOKETEST
 void h2m_run_game_smoketest();
 #endif
+void h2m_init_game_lua();
 
 namespace
 {
@@ -66,9 +67,18 @@ namespace
 
 			LOG(INFO) << rom::g_project_name << " " << big::version::VERSION_NUMBER << " (" << big::version::GIT_SHA1 << ", "
 			          << big::version::GIT_BRANCH << ") loaded in pid " << getpid() << ", executable " << executable.string();
+			if (executable.filename() == game_executable)
+			{
 #ifdef H2M_GAME_SMOKETEST
-			h2m_run_game_smoketest();
+				const char* smoke_test = std::getenv("H2M_GAMETEST");
+				if (smoke_test && std::string_view(smoke_test) == "1")
+				{
+					h2m_run_game_smoketest();
+					return;
+				}
 #endif
+				h2m_init_game_lua();
+			}
 		}
 		catch (const std::exception& error)
 		{

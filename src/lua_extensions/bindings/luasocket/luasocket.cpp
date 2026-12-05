@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include <sol/sol.hpp>
+#endif
 #include "luasocket.hpp"
 
 extern "C"

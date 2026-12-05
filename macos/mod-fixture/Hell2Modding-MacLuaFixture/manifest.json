@@ -1,0 +1,7 @@
+{
+  "name": "MacLuaFixture",
+  "version_number": "1.0.0",
+  "website_url": "",
+  "description": "Verifies native Lua plugin loading and lovely patching at game boot.",
+  "dependencies": []
+}

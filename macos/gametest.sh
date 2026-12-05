@@ -3,12 +3,14 @@
 #
 # Usage: macos/gametest.sh <name> <seconds> [VAR=value ...]
 #   e.g. macos/gametest.sh hooks 45 H2M_GAMETEST=1
+#   e.g. H2M_FIXTURE="$PWD/macos/mod-fixture" macos/gametest.sh lua1 60
 #
 # - Kills any running game instance first and waits until it has exited.
 # - Steam must be running. A temporary steam_appid.txt in the run dir avoids a Steam relaunch.
 # - The mod root goes to the run dir (rom_modding_root_folder), never the game folder.
 # - Don't load modded saves (their map content doesn't exist yet; the game crashes).
-# Env: DYLIB (default: Debug build), H2M_RUN_ROOT (default: $TMPDIR/h2m-gametest)
+# Env: DYLIB (default: Debug build), H2M_RUN_ROOT (default: $TMPDIR/h2m-gametest),
+#      H2M_FIXTURE (optional directory of plugins to stage under the run root)
 
 set -u
 NAME="${1:?usage: $0 <name> <seconds> [VAR=value ...]}"
@@ -30,11 +32,19 @@ kill_game() {
 }
 
 [ -f "$DYLIB" ] || { echo "missing $DYLIB (build first)" >&2; exit 3; }
+FIXTURE=${H2M_FIXTURE:-}
+if [ -n "$FIXTURE" ]; then
+	FIXTURE="$(cd "$FIXTURE" && pwd)" || exit 3
+fi
 pgrep -x steam_osx >/dev/null || echo "warning: Steam is not running; the game may relaunch through Steam without the dylib" >&2
 
 kill_game
 rm -rf "$RUN"
 mkdir -p "$RUN/root"
+if [ -n "$FIXTURE" ]; then
+	PLUGINS="$RUN/root/ReturnOfModding/plugins"
+	mkdir -p "$PLUGINS" && cp -R "$FIXTURE/." "$PLUGINS/" || exit 3
+fi
 cd "$RUN" && echo 1145350 > steam_appid.txt
 
 env "$@" rom_modding_root_folder="$RUN/root" DYLD_INSERT_LIBRARIES="$DYLIB" "$EXE" >"$RUN/stdout.txt" 2>"$RUN/stderr.txt" &
