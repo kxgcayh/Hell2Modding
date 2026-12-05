@@ -217,42 +217,57 @@ namespace
 	// Mirrors Hell2Modding's Windows path hook in main.cpp:1902-2014.
 	std::string redirect_content(const std::string& component, const char* assembled)
 	{
-		const fs::path requested(component);
-		const auto leaf = requested.filename().string();
-		const auto ext = requested.extension().string();
+		const auto extension = [](std::string_view name)
+		{
+			const auto dot = name.rfind('.');
+			return dot == std::string_view::npos || dot + 1 == name.size() ? std::string_view{} : name.substr(dot);
+		};
+		const auto ext = extension(component);
+		const auto separator = component.find_last_of("/\\");
+		const auto leaf = separator == std::string::npos ? component : component.substr(separator + 1);
 		std::string path;
 		{
 			const std::shared_lock lock(g_plugin_files_mutex);
-			if (ext == ".pkg" || ext == ".pkg_manifest")
+			// The first match in registry iteration order wins, even if it has no resolved path.
+			for (const auto& [filename, paths] : additional_package_files)
 			{
-				if (const auto found = additional_package_files.find(leaf); found != additional_package_files.end())
+				if (component.contains(filename) && ext == extension(filename))
 				{
-					path = found->second.resolve(assembled);
+					path = paths.resolve(assembled);
+					break;
 				}
 			}
-			select_path(additional_granny_files, component, path);
+			for (const auto& [filename, full_path] : additional_granny_files)
+			{
+				if (component == filename)
+				{
+					path = full_path;
+					break;
+				}
+			}
 			select_path(additional_map_files, component, path);
-			if (ext == ".fsb")
+			if (leaf.ends_with(".fsb"))
 			{
 				select_path(additional_vo_files.fsb_files, leaf, path);
 			}
-			else if (ext == ".txt")
+			else if (leaf.ends_with(".txt"))
 			{
 				select_path(additional_vo_files.txt_files, leaf, path);
 			}
 			if (const auto found = additional_bik_files.find(leaf); found != additional_bik_files.end())
 			{
-				const auto& bik = found->second.resolve(assembled);
+				const auto& bik = found->second.resolve(path.empty() ? assembled : path.c_str());
 				if (!bik.empty())
 				{
 					return bik;
 				}
 			}
 		}
-		const auto logical = content_relative(path.empty() ? assembled : path);
-		if (!logical.empty())
+		const auto normalized = sjson_overlay::normalize_path(path.empty() ? assembled : path);
+		const auto content = big::string::to_lower(normalized).rfind("content/");
+		if (content != std::string::npos)
 		{
-			auto overlay = sjson_overlay::lookup_overlay_path(logical);
+			auto overlay = sjson_overlay::lookup_overlay_path(normalized.substr(content + 8));
 			if (!overlay.empty())
 			{
 				return overlay;
@@ -316,7 +331,7 @@ namespace
 			if (component && *component)
 			{
 				scan_plugin_data();
-				if (write_path(output, redirect_content(sjson_overlay::normalize_path(component), output)))
+				if (write_path(output, redirect_content(component, output)))
 				{
 #ifndef NDEBUG
 					LOG(DEBUG) << "Redirected content component: " << component << " -> " << output;
