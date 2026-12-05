@@ -66,6 +66,38 @@
                 "arch_msvc_x64",
                 "common-structure"
             ]
+        },
+        {
+            "name": "macos-arm64-base",
+            "hidden": true,
+            "inherits": [
+                "gen-ninja",
+                "common-structure"
+            ],
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "13.3",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+            }
+        },
+        {
+            "name": "macos-arm64-Debug",
+            "inherits": [
+                "macos-arm64-base",
+                "build-type-deb"
+            ]
+        },
+        {
+            "name": "macos-arm64-Release",
+            "inherits": [
+                "macos-arm64-base",
+                "build-type-rel-with-deb"
+            ]
         }
     ]
 }

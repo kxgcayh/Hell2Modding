@@ -2,7 +2,10 @@ cmake_minimum_required(VERSION 3.24)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(Hell2Modding CXX C ASM ASM_MASM)
+project(Hell2Modding CXX C)
+if(WIN32)
+    enable_language(ASM ASM_MASM)
+endif()
 
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -10,18 +13,30 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 set(SRC_DIR "${PROJECT_SOURCE_DIR}/src")
 
+if(APPLE)
+    # LPeg/LuaSocket must link the game's Lua fork (lua_static), never a system Lua.
+    set(CMAKE_DISABLE_FIND_PACKAGE_Lua ON)
+endif()
+
 # Fetch modules
 message(STATUS "\nFetching modules")
-include(cmake_scripts/capstone.cmake)
 include(cmake_scripts/eastl.cmake)
 include(cmake_scripts/git.cmake)
 include(cmake_scripts/lovely.cmake)
 include(cmake_scripts/lpeg.cmake)
 include(cmake_scripts/luasocket.cmake)
-include(cmake_scripts/raw_pdb.cmake)
 include(cmake_scripts/rom.cmake)
-include(cmake_scripts/safetyhook.cmake)
-include(cmake_scripts/tolk.cmake)
+if(WIN32)
+    include(cmake_scripts/capstone.cmake)
+    include(cmake_scripts/raw_pdb.cmake)
+    include(cmake_scripts/safetyhook.cmake)
+    include(cmake_scripts/tolk.cmake)
+endif()
+
+if(APPLE)
+    include(cmake_scripts/macos.cmake)
+    return()
+endif()
 
 file(GLOB_RECURSE SRC_MAIN
     "${SRC_DIR}/**.hpp"
@@ -33,6 +48,7 @@ file(GLOB_RECURSE SRC_MAIN
     "${SRC_DIR}/**.def"
     "${SRC_DIR}/**.rc"
 )
+list(FILTER SRC_MAIN EXCLUDE REGEX "^${SRC_DIR}/platform/macos/")
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)

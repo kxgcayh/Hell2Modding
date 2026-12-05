@@ -1,0 +1,35 @@
+# macOS (Apple Silicon) build of Hell2Modding.
+# Included from the top-level CMakeLists.txt on APPLE; the Windows target is untouched.
+# See docs/macos.md.
+
+# The game's Lua fork uses intptr_t without <stdint.h> (MSVC includes it transitively).
+target_compile_options(lua_static PRIVATE -include stdint.h)
+
+# Portable sources shared with Windows. Grows as modules are ported.
+set(SRC_MACOS
+    "${SRC_DIR}/platform/macos/entry.cpp"
+    "${SRC_DIR}/version.cpp"
+)
+
+message(STATUS "Hell2Modding (macOS)")
+# SHARED (MH_DYLIB): DYLD_INSERT_LIBRARIES cannot load an MH_BUNDLE.
+add_library(Hell2Modding SHARED ${SRC_MACOS})
+
+target_compile_features(Hell2Modding PRIVATE cxx_std_23)
+target_compile_definitions(Hell2Modding PUBLIC $<$<BOOL:${FINAL}>:FINAL>)
+target_include_directories(Hell2Modding PRIVATE ${SRC_DIR})
+target_link_libraries(Hell2Modding
+    PRIVATE
+        ReturnOfModdingBase
+        lpeg_static
+        luasocket_static
+        EASTL
+        ${LOVELY_LIB}
+)
+set_target_properties(Hell2Modding
+    PROPERTIES
+        COMPILE_WARNING_AS_ERROR ON
+        OUTPUT_NAME "hell2modding"
+        PREFIX "lib"
+        SUFFIX ".dylib"
+)

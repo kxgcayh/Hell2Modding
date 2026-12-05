@@ -22,9 +22,13 @@ set(FILES
     ${luasocket_SOURCE_DIR}/src/tcp.c
     ${luasocket_SOURCE_DIR}/src/udp.c
     ${luasocket_SOURCE_DIR}/src/compat.c
-    ${luasocket_SOURCE_DIR}/src/wsocket.c
     ${luasocket_SOURCE_DIR}/src/mime.c
 )
+if(WIN32)
+    list(APPEND FILES ${luasocket_SOURCE_DIR}/src/wsocket.c)
+else()
+    list(APPEND FILES ${luasocket_SOURCE_DIR}/src/usocket.c)
+endif()
 
 add_library(luasocket_static STATIC ${FILES})
 
@@ -35,8 +39,8 @@ find_package(Lua)
 target_link_libraries(luasocket_static 
     PRIVATE 
         $<IF:$<BOOL:${LUA_FOUND}>,${LUA_LIBRARIES},lua_static> 
-        wsock32 
-        ws2_32
+        $<$<BOOL:${WIN32}>:wsock32> 
+        $<$<BOOL:${WIN32}>:ws2_32>
 )
 
 target_include_directories(luasocket_static
