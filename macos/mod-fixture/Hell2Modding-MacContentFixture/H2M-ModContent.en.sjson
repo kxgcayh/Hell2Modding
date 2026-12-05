@@ -1,0 +1,9 @@
+{
+  lang = "en"
+  Texts = [
+    {
+      Id = "H2M_ModContentProbe"
+      DisplayName = "H2M overlay loaded"
+    }
+  ]
+}

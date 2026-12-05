@@ -28,15 +28,17 @@ end)
 
 check("H2M-GPK-OK", function()
     local source = rom.path.combine(content, "GR2", "_Optimized", "Hera.gpk")
-    local copy = rom.path.combine(output, "Hera.gpk")
     local extract = rom.path.combine(output, "Hera")
     if not rom.path.exists(output) then
         assert(rom.path.create_directory(output))
     end
-    if not rom.path.exists(copy) then
-        assert(rom.path.copy_file(source, copy))
-    end
-    rom.gpk.decompress_file(copy, extract)
+    -- The content scan only reads plugins_data, so stage the pack beside the fixture script.
+    local copy = rom.path.combine(_PLUGIN.plugins_mod_folder_path, "H2M-Fixture-Hera.gpk")
+    os.remove(copy)
+    assert(rom.path.copy_file(source, copy))
+    local ok, error_message = pcall(rom.gpk.decompress_file, copy, extract)
+    assert(os.remove(copy))
+    assert(ok, error_message)
     assert(rom.path.exists(rom.path.combine(extract, "Hera_Base_Greeting_C_00.gr2")))
 end)
 
@@ -64,8 +66,4 @@ end
 
 check("H2M-DATA-OK", function()
     assert(type(rom.data.load_package_overrides_get(0)) == "table")
-end)
-
-check("H2M-INACTIVE-OK", function()
-    assert(rom.data.register_sjson_file(rom.path.combine(_PLUGIN.sjson_data_path, "fixture.sjson")))
 end)

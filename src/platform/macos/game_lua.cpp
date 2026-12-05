@@ -1,5 +1,6 @@
 #include "version.hpp"
 #include "game_bindings.hpp"
+#include "game_content.hpp"
 
 #include <hooks/hooking.hpp>
 #include <lua/lua_manager.hpp>
@@ -542,5 +543,6 @@ void h2m_init_game_lua()
 	}
 
 	static const auto installed_hooks = std::move(hooking);
+	h2m::macos::install_content_hooks(game);
 	LOG(INFO) << "Game Lua hooks enabled";
 }

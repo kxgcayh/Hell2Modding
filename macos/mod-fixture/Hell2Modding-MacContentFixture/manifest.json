@@ -1,0 +1,7 @@
+{
+  "name": "MacContentFixture",
+  "version_number": "1.0.0",
+  "website_url": "",
+  "description": "Checks macOS SJSON callbacks, content enumeration, and bank redirection.",
+  "dependencies": []
+}

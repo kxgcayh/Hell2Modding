@@ -12,7 +12,6 @@ namespace h2m::macos
 			const memory::module game("Hades II");
 			constexpr std::pair<const char*, const char*> symbols[] = {
 			    {"LZ4_decompress_safe", "LZ4_decompress_safe"},
-			    {"fsAppendPathComponent", "fsAppendPathComponent"},
 			    {"sgg::AudioManager::LoadBank", "_ZN3sgg12AudioManager8LoadBankEN5eastl17basic_string_viewIcEENS_12PackageGroupE"},
 			    {"sgg::AudioManager::mFmodStudioSystemPtr", "_ZN3sgg12AudioManager20mFmodStudioSystemPtrE"},
 			    {"sgg::HashGuid::gStringBuffer", "_ZN3sgg8HashGuid13gStringBufferE"},

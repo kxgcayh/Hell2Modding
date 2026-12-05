@@ -7,8 +7,8 @@
 #include "hades_ida.hpp"
 #else
 #include <platform/macos/game_bindings.hpp>
+#include <platform/macos/game_content.hpp>
 #include <cmath>
-#include <set>
 #endif
 #include "sjson_overlay.hpp"
 
@@ -70,18 +70,6 @@ namespace lua::hades::data
 		return hash_guid >= 0 && hash_guid < hash_string_capacity && std::trunc(hash_guid) == hash_guid;
 	}
 
-	static big::lua_module_ext* inactive_registration(std::string_view function, sol::this_environment env)
-	{
-		const std::scoped_lock guard(h2m::macos::lua_mutex());
-		auto* mod = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env));
-		static std::set<std::pair<std::string, std::string_view>> warned;
-		const std::string guid = mod ? mod->guid() : "game";
-		if (warned.emplace(guid, function).second)
-		{
-			LOG(WARNING) << guid << ": rom.data." << function << " is inactive on macOS";
-		}
-		return mod;
-	}
 #endif
 
 	// Lua API: Function
@@ -285,13 +273,13 @@ namespace lua::hades::data
 	// rom.data.add_granny_file("Melinoe.gpk", "C:/path/to/plugins_data/CG3HBuilder/Melinoe.gpk")
 	// ```
 	static void add_granny_file(const std::string& filename, const std::string& full_path
-#ifdef __APPLE__
-	    , sol::this_environment env
-#endif
 	)
 	{
 #ifdef __APPLE__
-		inactive_registration("add_granny_file", env);
+		if (!h2m::macos::content_redirects_ready())
+		{
+			return;
+		}
 		const std::unique_lock lock(g_plugin_files_mutex);
 #endif
 		// Explicitly not checking for duplicates/overrides as the only way mods currently work are by
@@ -318,12 +306,14 @@ namespace lua::hades::data
 	// rom.data.add_package_file("MyMod.pkg_manifest", "C:/path/to/plugins_data/MyMod/Packages/1080p/MyMod.pkg_manifest")
 	// ```
 	static void add_package_file(const std::string& filename, const std::string& full_path
-#ifdef __APPLE__
-	    , sol::this_environment env
-#endif
 	)
 	{
-#ifdef _WIN32
+#ifdef __APPLE__
+		if (!h2m::macos::content_redirects_ready())
+		{
+			return;
+		}
+#endif
 		if (std::filesystem::path vanilla_path;
 		    sjson_overlay::replaces_vanilla_file((char*)(std::filesystem::path(full_path).parent_path() / filename).u8string().c_str(), vanilla_path))
 		{
@@ -333,8 +323,7 @@ namespace lua::hades::data
 			           << "Give the file a unique name, ideally including your AuthorName-ModName.";
 			return;
 		}
-#else
-		inactive_registration("add_package_file", env);
+#ifdef __APPLE__
 		const std::unique_lock lock(g_plugin_files_mutex);
 #endif
 
@@ -574,7 +563,7 @@ namespace lua::hades::data
 		auto mod = (big::lua_module_ext*)big::lua_module::this_from(env);
 #else
 		std::scoped_lock l(h2m::macos::lua_mutex());
-		auto* mod = inactive_registration("on_sjson_read_as_string", env);
+		auto* mod = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env));
 #endif
 		if (mod)
 		{
@@ -590,7 +579,7 @@ namespace lua::hades::data
 		auto mod = (big::lua_module_ext*)big::lua_module::this_from(env);
 #else
 		std::scoped_lock l(h2m::macos::lua_mutex());
-		auto* mod = inactive_registration("on_sjson_read_as_string", env);
+		auto* mod = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env));
 #endif
 		if (mod)
 		{
@@ -706,7 +695,10 @@ namespace lua::hades::data
 		}();
 
 		auto ns = lua_ext.create_named("data");
-		ns.set_function("on_sjson_read_as_string", sol::overload(on_sjson_read_as_string_no_path_filter, on_sjson_read_as_string_with_path_filter));
+		if (h2m::macos::sjson_callbacks_ready())
+		{
+			ns.set_function("on_sjson_read_as_string", sol::overload(on_sjson_read_as_string_no_path_filter, on_sjson_read_as_string_with_path_filter));
+		}
 		if (big::hades2_symbol_to_address["sgg::GameDataManager::ReadGameData"])
 		{
 			ns.set_function("reload_game_data", reload_game_data);
@@ -747,8 +739,13 @@ namespace lua::hades::data
 		// Give every file a unique name by adding the author and mod name after the base name, such as `Foo.AuthorName-ModName.sjson`.
 		// At startup, Hell2Modding automatically scans every mod's <SJSON_DATA_DIR_NAME> directory and registers any .sjson files found.
 		// Use this function to dynamically register files created during the current session (e.g. a first-time install placing a file into plugins_data).
-#ifdef _WIN32
 		ns.set_function("register_sjson_file", [](const std::string& absolute_path) -> bool {
+#ifdef __APPLE__
+			if (!h2m::macos::content_enumeration_ready())
+			{
+				return false;
+			}
+#endif
 			std::string normalized = sjson_overlay::normalize_path(absolute_path);
 			const std::string marker = std::string(sjson_overlay::SJSON_DATA_DIR_NAME) + "/";
 			auto pos = normalized.find(marker);
@@ -769,6 +766,12 @@ namespace lua::hades::data
 		// Scans the directory recursively and registers all .sjson files found. Each file's engine path is derived from its position in the directory tree.
 		// This is the same scan that Hell2Modding performs automatically at startup for `plugins_data/*/<SJSON_DATA_DIR_NAME>/`.
 		ns.set_function("register_content_directory", [](const std::string& absolute_base_path) {
+#ifdef __APPLE__
+			if (!h2m::macos::content_enumeration_ready())
+			{
+				return;
+			}
+#endif
 			sjson_overlay::scan_content_directory(std::filesystem::path(absolute_base_path));
 		});
 
@@ -782,6 +785,12 @@ namespace lua::hades::data
 		// Unlike register_content_file (SJSON-only), this works for any file type that the engine loads via fsAppendPathComponent (maps, etc.).
 		// No directory convention is enforced - the caller provides both paths.
 		ns.set_function("register_file_redirect", [](const std::string& content_relative_path, const std::string& absolute_path) -> bool {
+#ifdef __APPLE__
+			if (!h2m::macos::content_redirects_ready())
+			{
+				return false;
+			}
+#endif
 			std::string normalized = sjson_overlay::normalize_path(content_relative_path);
 
 			if (std::filesystem::path vanilla_path; sjson_overlay::vanilla_file_exists(normalized, vanilla_path))
@@ -802,31 +811,6 @@ namespace lua::hades::data
 			LOG(INFO) << "Adding file redirect: " << normalized << " -> " << absolute_path;
 			return true;
 		});
-#else
-		ns.set_function("register_sjson_file", [](const std::string& path, sol::this_environment env)
-		{
-			if (auto* mod = inactive_registration("register_sjson_file", env))
-			{
-				mod->m_data_ext.m_pending_sjson_files.push_back(path);
-			}
-			return true;
-		});
-		ns.set_function("register_content_directory", [](const std::string& path, sol::this_environment env)
-		{
-			if (auto* mod = inactive_registration("register_content_directory", env))
-			{
-				mod->m_data_ext.m_pending_content_directories.push_back(path);
-			}
-		});
-		ns.set_function("register_file_redirect", [](const std::string& relative_path, const std::string& absolute_path, sol::this_environment env)
-		{
-			if (auto* mod = inactive_registration("register_file_redirect", env))
-			{
-				mod->m_data_ext.m_pending_file_redirects.emplace(relative_path, absolute_path);
-			}
-			return true;
-		});
-#endif
 
 		// Lua API: Function
 		// Table: data
@@ -838,12 +822,12 @@ namespace lua::hades::data
 		// Supported extensions: .map_text, .thing_bin, .bik, .bik_atlas, .fsb, .txt.
 		// SJSON files should use `register_sjson_file` instead.
 		ns.set_function("register_plugin_file", [](const std::string& filename, const std::string& absolute_path
-#ifdef __APPLE__
-		    , sol::this_environment env
-#endif
 		) -> bool {
 #ifdef __APPLE__
-			auto* mod = inactive_registration("register_plugin_file", env);
+			if (!h2m::macos::content_redirects_ready())
+			{
+				return false;
+			}
 			const auto ends_with = [](std::string_view filename, std::string_view suffix) { return filename.ends_with(suffix); };
 #endif
 			std::unordered_map<std::string, std::string>* target = nullptr;
@@ -873,17 +857,10 @@ namespace lua::hades::data
 
 			if (!target && !is_bik)
 			{
-#ifdef __APPLE__
-				if (mod)
-				{
-					mod->m_data_ext.m_pending_plugin_files.emplace(filename, absolute_path);
-				}
-#endif
 				LOG(WARNING) << "register_plugin_file: unsupported extension for '" << filename << "'";
 				return false;
 			}
 
-#ifdef _WIN32
 			const std::string located_as =
 			    (char*)(std::filesystem::path(absolute_path).parent_path() / filename).u8string().c_str();
 
@@ -895,7 +872,6 @@ namespace lua::hades::data
 				           << "Give the file a unique name, ideally including your AuthorName-ModName.";
 				return false;
 			}
-#endif
 
 			std::unique_lock lock(g_plugin_files_mutex);
 
@@ -913,20 +889,14 @@ namespace lua::hades::data
 			}
 			else
 			{
-#ifdef _WIN32
 				if (target->count(filename))
 				{
 					return false;
 				}
 				(*target)[filename] = absolute_path;
-#else
-				target->try_emplace(filename, absolute_path);
-#endif
 			}
 
-#ifdef _WIN32
 			LOG(INFO) << "Adding to " << label << " files: " << absolute_path;
-#endif
 			return true;
 		});
 

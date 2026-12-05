@@ -1,5 +1,9 @@
 #include "sjson_overlay.hpp"
 
+#ifdef __APPLE__
+#include <logger/logger.hpp>
+#include <sol/forward.hpp>
+#endif
 #include <lua_extensions/bindings/paths_ext.hpp>
 #include <string/string.hpp>
 

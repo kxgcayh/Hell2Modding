@@ -32,11 +32,6 @@ namespace big
 
 #ifdef _WIN32
 		std::map<std::string, std::vector<lua::hades::inputs::keybind_callback>> m_keybinds;
-#else
-		std::vector<std::string> m_pending_sjson_files;
-		std::vector<std::string> m_pending_content_directories;
-		std::unordered_map<std::string, std::string> m_pending_file_redirects;
-		std::unordered_map<std::string, std::string> m_pending_plugin_files;
 #endif
 	};
 

@@ -17,9 +17,8 @@
 #include <EASTL/string_view.h>
 #pragma clang diagnostic pop
 #include <platform/macos/game_bindings.hpp>
+#include <platform/macos/game_content.hpp>
 
-#include <cstring>
-#include <utility>
 #endif
 
 namespace lua::hades::audio
@@ -111,34 +110,7 @@ namespace lua::hades::audio
 		}
 	}
 #else
-	struct bank_redirect
-	{
-		std::string component;
-		std::string path;
-	};
-
-	static thread_local const bank_redirect* g_bank_redirect;
 	static constexpr size_t game_path_capacity = 512;
-
-	static void* append_path_target()
-	{
-		static auto* const target = big::hades2_symbol_to_address["fsAppendPathComponent"].as<void*>();
-		return target;
-	}
-
-	static void hook_fsAppendPathComponent(const char* base_path, const char* component, char* output)
-	{
-		// Both the file probe and FMOD path assembly run on the LoadBank calling thread.
-		if (g_bank_redirect && component && output && g_bank_redirect->component == component)
-		{
-			std::memcpy(output, g_bank_redirect->path.c_str(), g_bank_redirect->path.size() + 1);
-			LOG(DEBUG) << "Redirected audio bank component: " << component;
-			return;
-		}
-
-		using append_path = decltype(&hook_fsAppendPathComponent);
-		big::hooking::detour_hook_helper::get_original<append_path>(append_path_target())(base_path, component, output);
-	}
 #endif
 
 	// Lua API: Function
@@ -210,12 +182,7 @@ namespace lua::hades::audio
 			return false;
 		}
 
-		const bank_redirect redirect{bank_name + ".bank", absolute_path};
-		const struct restore_redirect
-		{
-			const bank_redirect* previous;
-			~restore_redirect() { g_bank_redirect = previous; }
-		} restore{std::exchange(g_bank_redirect, &redirect)};
+		const h2m::macos::scoped_bank_path redirect(absolute_path);
 		load(eastl::string_view(bank_name.data(), bank_name.size()), sgg::PackageGroup::Base);
 		return true;
 	}
@@ -236,24 +203,7 @@ namespace lua::hades::audio
 #ifdef __APPLE__
 		if (!big::hades2_symbol_to_address["sgg::AudioManager::LoadBank"] ||
 		    !big::hades2_symbol_to_address["sgg::AudioManager::mFmodStudioSystemPtr"] ||
-		    !big::hades2_symbol_to_address["fsAppendPathComponent"])
-		{
-			return;
-		}
-
-		static const bool append_hook_ready = []
-		{
-			auto* const target = append_path_target();
-			big::hooking::detour_hook_helper::add("audio fsAppendPathComponent", target,
-			    reinterpret_cast<void*>(&hook_fsAppendPathComponent));
-			if (!big::hooking::detour_hook_helper::is_enabled(target))
-			{
-				LOG(ERROR) << "rom.audio.load_bank disabled: fsAppendPathComponent detour failed";
-				return false;
-			}
-			return true;
-		}();
-		if (!append_hook_ready)
+		    !h2m::macos::content_redirects_ready())
 		{
 			return;
 		}
