@@ -1,46 +1,29 @@
 // macOS entry point for Hell2Modding (replaces DllMain + dll_proxy on Windows).
 // Loaded into Hades II via DYLD_INSERT_LIBRARIES; see docs/macos.md.
-//
-// Phase 1: only proves the real build links and loads. Game-dependent init
-// (symbol resolution, Lua hooks) is added in Phase 2.
 
 #include "version.hpp"
 
-#include <mach-o/dyld.h>
+#include <config/config.hpp>
+#include <file_manager/file_manager.hpp>
+#include <logger/logger.hpp>
+#include <paths/paths.hpp>
+#include <platform/platform.hpp>
+#include <rom/rom.hpp>
+
 #include <unistd.h>
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <string>
+#include <exception>
+#include <memory>
+#include <string_view>
 
 namespace
 {
-	std::filesystem::path log_path()
-	{
-		if (const char* env = std::getenv("H2M_LOG"); env && *env)
-		{
-			return env;
-		}
-		const char* home = std::getenv("HOME");
-		return std::filesystem::path(home ? home : "/tmp") / "Library/Logs/Hell2Modding/hell2modding.log";
-	}
+	constexpr std::string_view game_executable = "Hades II";
 
-	std::string executable_path()
-	{
-		uint32_t size = 0;
-		_NSGetExecutablePath(nullptr, &size);
-		std::string path(size, '\0');
-		if (_NSGetExecutablePath(path.data(), &size) != 0)
-		{
-			return {};
-		}
-		path.resize(std::char_traits<char>::length(path.c_str()));
-		return path;
-	}
-
-	__attribute__((constructor)) void hell2modding_entry()
+	__attribute__((constructor)) void hell2modding_entry() noexcept
 	{
 		static std::atomic_bool initialized = false;
 		if (initialized.exchange(true))
@@ -48,19 +31,45 @@ namespace
 			return;
 		}
 
-		const auto path = log_path();
-		std::error_code ec;
-		std::filesystem::create_directories(path.parent_path(), ec);
-
-		FILE* f = std::fopen(path.c_str(), "a");
-		if (!f)
+		try
 		{
-			std::fprintf(stderr, "[Hell2Modding] cannot open log %s\n", path.c_str());
-			return;
-		}
+			const auto executable = big::platform::main_module_path();
+			const char* force_init = std::getenv("H2M_FORCE_INIT");
+			if (executable.filename() != game_executable && !(force_init && std::string_view(force_init) == "1"))
+			{
+				return;
+			}
+			if (!rom::is_rom_enabled())
+			{
+				return;
+			}
 
-		std::fprintf(f, "Hell2Modding %s (%s, %s) loaded in pid %d\n", big::version::VERSION_NUMBER, big::version::GIT_SHA1, big::version::GIT_BRANCH, getpid());
-		std::fprintf(f, "executable: %s\n", executable_path().c_str());
-		std::fclose(f);
+			rom::init("Hell2Modding", game_executable, "rom");
+			const auto root_folder = big::paths::get_project_root_folder();
+			big::g_file_manager.init(root_folder);
+			big::paths::init_dump_file_path();
+			big::config::init_general();
+
+			static const auto logger_instance = std::make_unique<big::logger>(
+			    rom::g_project_name, big::g_file_manager.get_project_file("./LogOutput.log"));
+			static const struct logger_cleanup
+			{
+				~logger_cleanup()
+				{
+					al::Logger::Destroy();
+				}
+			} cleanup;
+
+			LOG(INFO) << rom::g_project_name << " " << big::version::VERSION_NUMBER << " (" << big::version::GIT_SHA1 << ", "
+			          << big::version::GIT_BRANCH << ") loaded in pid " << getpid() << ", executable " << executable.string();
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "[Hell2Modding] initialization failed: %s\n", error.what());
+		}
+		catch (...)
+		{
+			std::fputs("[Hell2Modding] initialization failed: unknown error\n", stderr);
+		}
 	}
 } // namespace
