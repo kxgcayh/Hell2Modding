@@ -1,0 +1,7 @@
+{
+  "name": "MacBindingsFixture",
+  "version_number": "1.0.0",
+  "website_url": "",
+  "description": "Checks the macOS paths, HashGuid, GPK, audio and data bindings.",
+  "dependencies": []
+}

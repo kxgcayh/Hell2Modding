@@ -1,14 +1,22 @@
 #pragma once
+#ifdef __APPLE__
+#include <sol/sol.hpp>
+#endif
 #include "paths_ext.hpp"
 
 #include "lua/lua_manager.hpp"
+#ifdef _WIN32
 #include "string/string.hpp"
 
 #include <array>
 #include <cstring>
+#else
+#include <platform/platform.hpp>
+#endif
 
 namespace lua::paths_ext
 {
+#ifdef _WIN32
 	namespace
 	{
 		constexpr std::array<uint8_t, 8> gaming_root_header = {0x52, 0x47, 0x42, 0x58, 0x01, 0x00, 0x00, 0x00};
@@ -136,6 +144,17 @@ namespace lua::paths_ext
 
 		return install_folder;
 	}
+#else
+	std::filesystem::path get_game_executable_folder()
+	{
+		return big::platform::main_module_path().parent_path();
+	}
+
+	std::filesystem::path get_game_install_folder()
+	{
+		return get_game_executable_folder().parent_path().parent_path().parent_path();
+	}
+#endif
 
 	// Lua API: Function
 	// Table: paths
@@ -144,6 +163,7 @@ namespace lua::paths_ext
 	std::string hades_Content()
 	{
 		const auto executable_folder = get_game_executable_folder();
+#ifdef _WIN32
 		auto folder                  = executable_folder / "Content";
 		std::error_code ec;
 		if (!std::filesystem::is_directory(folder / "Game", ec))
@@ -152,6 +172,9 @@ namespace lua::paths_ext
 		}
 
 		return (char*)folder.u8string().c_str();
+#else
+		return (executable_folder.parent_path() / "Resources" / "Content").string();
+#endif
 	}
 
 	// Lua API: Function

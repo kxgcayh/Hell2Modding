@@ -1,14 +1,30 @@
+#ifdef __APPLE__
+#include <lua/lua_manager.hpp>
+#endif
 #include "audio.hpp"
 
 #include <hades2/pdb_symbol_map.hpp>
 #include <hooks/hooking.hpp>
+#ifdef _WIN32
 #include <lua_extensions/bindings/tolk/tolk.hpp>
 #include <memory/byte_patch.hpp>
 #include <memory/gm_address.hpp>
 #include <string/string.hpp>
+#else
+// The pinned EASTL header uses deprecated whitespace in its string-view literal declarations.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-literal-operator"
+#include <EASTL/string_view.h>
+#pragma clang diagnostic pop
+#include <platform/macos/game_bindings.hpp>
+
+#include <cstring>
+#include <utility>
+#endif
 
 namespace lua::hades::audio
 {
+#ifdef _WIN32
 	// Bypasses the AudioData::Data.mActors membership check in LoadVoiceBank,
 	// allowing voice banks with any name to be loaded (not just registered actors).
 	// The check is purely a validation gate - no data from the found mActors entry
@@ -94,6 +110,36 @@ namespace lua::hades::audio
 			big::g_hooking->get_original<hook_fsAppendPathComponent>()(basePath, pathComponent, output);
 		}
 	}
+#else
+	struct bank_redirect
+	{
+		std::string component;
+		std::string path;
+	};
+
+	static thread_local const bank_redirect* g_bank_redirect;
+	static constexpr size_t game_path_capacity = 512;
+
+	static void* append_path_target()
+	{
+		static auto* const target = big::hades2_symbol_to_address["fsAppendPathComponent"].as<void*>();
+		return target;
+	}
+
+	static void hook_fsAppendPathComponent(const char* base_path, const char* component, char* output)
+	{
+		// Both the file probe and FMOD path assembly run on the LoadBank calling thread.
+		if (g_bank_redirect && component && output && g_bank_redirect->component == component)
+		{
+			std::memcpy(output, g_bank_redirect->path.c_str(), g_bank_redirect->path.size() + 1);
+			LOG(DEBUG) << "Redirected audio bank component: " << component;
+			return;
+		}
+
+		using append_path = decltype(&hook_fsAppendPathComponent);
+		big::hooking::detour_hook_helper::get_original<append_path>(append_path_target())(base_path, component, output);
+	}
+#endif
 
 	// Lua API: Function
 	// Table: audio
@@ -103,6 +149,7 @@ namespace lua::hades::audio
 	// The game currently use FMod Studio `2.02.23`. You can query the version by clicking checking Properties -> Details of the game `fmodstudio.dll`.
 	// If your sound events correcty play but nothing can be heard, make sure that the guid of the Mixer masterBus, MixerInput output and MixerMaster id matches one from the game, one known to work is the guid that can be found inside the vanilla game file GUIDS.txt, called bus:/Game
 	// You'll want to string replace the guids in the (at minimum 2) .xml files Master, Mixer, and any Metadata/Event events files that were made before the guid setup change
+#ifdef _WIN32
 	static bool load_bank(const std::string& file_path, sol::this_environment env)
 	{
 		enum class sgg__PackageGroup : uint8_t
@@ -141,9 +188,77 @@ namespace lua::hades::audio
 	{
 		patch_LoadVoiceBank_actor_check();
 	}
+#else
+	static bool load_bank(const std::string& file_path)
+	{
+		static const auto studio_system = big::hades2_symbol_to_address["sgg::AudioManager::mFmodStudioSystemPtr"].as<void* const*>();
+		if (!*studio_system)
+		{
+			LOG(ERROR) << "Cannot load bank: audio not initialized yet";
+			return false;
+		}
+
+		static_assert(sizeof(eastl::string_view) == 16 && std::is_trivially_copyable_v<eastl::string_view>);
+		static const auto load = big::hades2_symbol_to_address["sgg::AudioManager::LoadBank"]
+		                             .as_func<void(eastl::string_view, sgg::PackageGroup)>();
+		const auto bank_name = std::filesystem::path(file_path).stem().string();
+		std::error_code ec;
+		const auto absolute_path = std::filesystem::absolute(file_path, ec).string();
+		if (ec || bank_name.empty() || absolute_path.size() >= game_path_capacity || file_path.find('\0') != std::string::npos)
+		{
+			LOG(ERROR) << "Invalid audio bank path: " << file_path;
+			return false;
+		}
+
+		const bank_redirect redirect{bank_name + ".bank", absolute_path};
+		const struct restore_redirect
+		{
+			const bank_redirect* previous;
+			~restore_redirect() { g_bank_redirect = previous; }
+		} restore{std::exchange(g_bank_redirect, &redirect)};
+		load(eastl::string_view(bank_name.data(), bank_name.size()), sgg::PackageGroup::Base);
+		return true;
+	}
+
+	void init()
+	{
+		static const bool logged = []
+		{
+			LOG(WARNING) << "Custom voice bank actor checks are not patched on macOS";
+			return true;
+		}();
+		(void)logged;
+	}
+#endif
 
 	void bind(sol::table& state)
 	{
+#ifdef __APPLE__
+		if (!big::hades2_symbol_to_address["sgg::AudioManager::LoadBank"] ||
+		    !big::hades2_symbol_to_address["sgg::AudioManager::mFmodStudioSystemPtr"] ||
+		    !big::hades2_symbol_to_address["fsAppendPathComponent"])
+		{
+			return;
+		}
+
+		static const bool append_hook_ready = []
+		{
+			auto* const target = append_path_target();
+			big::hooking::detour_hook_helper::add("audio fsAppendPathComponent", target,
+			    reinterpret_cast<void*>(&hook_fsAppendPathComponent));
+			if (!big::hooking::detour_hook_helper::is_enabled(target))
+			{
+				LOG(ERROR) << "rom.audio.load_bank disabled: fsAppendPathComponent detour failed";
+				return false;
+			}
+			return true;
+		}();
+		if (!append_hook_ready)
+		{
+			return;
+		}
+		init();
+#endif
 		auto ns = state.create_named("audio");
 		ns.set_function("load_bank", load_bank);
 	}

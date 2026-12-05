@@ -2,10 +2,14 @@
 
 #include "memory/gm_address.hpp"
 
+#include <string>
+#include <unordered_map>
+
 namespace big
 {
 	inline std::unordered_map<std::string, gmAddress> hades2_symbol_to_address;
 
+#ifdef _WIN32
 	inline std::unordered_map<std::string, size_t> hades2_symbol_to_code_size;
 
 	// Function to insert symbols with unique names into the map
@@ -54,4 +58,5 @@ namespace big
 
 		hades2_symbol_to_code_size[new_name] = code_size;
 	}
+#endif
 } // namespace big

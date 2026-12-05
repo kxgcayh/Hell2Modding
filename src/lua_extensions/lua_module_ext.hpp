@@ -1,8 +1,14 @@
 #pragma once
 
+#ifdef _WIN32
 #include "bindings/hades/inputs.hpp"
 #include "sjson_overlay.hpp"
 #include "lua/lua_module.hpp"
+#else
+#include "lua/lua_module.hpp"
+#include "sjson_overlay.hpp"
+#include <file_manager/file_manager.hpp>
+#endif
 
 #include <paths/paths.hpp>
 
@@ -24,7 +30,14 @@ namespace big
 
 		std::vector<on_sjson_game_data_read_t> m_on_sjson_game_data_read;
 
+#ifdef _WIN32
 		std::map<std::string, std::vector<lua::hades::inputs::keybind_callback>> m_keybinds;
+#else
+		std::vector<std::string> m_pending_sjson_files;
+		std::vector<std::string> m_pending_content_directories;
+		std::unordered_map<std::string, std::string> m_pending_file_redirects;
+		std::unordered_map<std::string, std::string> m_pending_plugin_files;
+#endif
 	};
 
 	class lua_module_ext : public lua_module

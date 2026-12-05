@@ -8,7 +8,13 @@ target_compile_options(lua_static PRIVATE -include stdint.h)
 # Portable sources shared with Windows. Grows as modules are ported.
 set(SRC_MACOS
     "${SRC_DIR}/platform/macos/entry.cpp"
+    "${SRC_DIR}/platform/macos/game_bindings.cpp"
     "${SRC_DIR}/platform/macos/game_lua.cpp"
+    "${SRC_DIR}/platform/macos/plugin_file_registry.cpp"
+    "${SRC_DIR}/lua_extensions/bindings/hades/audio.cpp"
+    "${SRC_DIR}/lua_extensions/bindings/hades/data.cpp"
+    "${SRC_DIR}/lua_extensions/bindings/hades/gpk.cpp"
+    "${SRC_DIR}/lua_extensions/bindings/paths_ext.cpp"
     "${SRC_DIR}/lua_extensions/bindings/lpeg.cpp"
     "${SRC_DIR}/lua_extensions/bindings/luasocket/luasocket.cpp"
     "${SRC_DIR}/lua_extensions/bindings/luasocket/luasocket_scripts.cpp"

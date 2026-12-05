@@ -1,4 +1,5 @@
 #include "version.hpp"
+#include "game_bindings.hpp"
 
 #include <hooks/hooking.hpp>
 #include <lua/lua_manager.hpp>
@@ -6,8 +7,13 @@
 #include <memory/module.hpp>
 #include <threads/thread_pool.hpp>
 
+#include "lua_extensions/bindings/hades/audio.hpp"
+#include "lua_extensions/bindings/hades/data.hpp"
+#include "lua_extensions/bindings/hades/gpk.hpp"
 #include "lua_extensions/bindings/lpeg.hpp"
 #include "lua_extensions/bindings/luasocket/luasocket.hpp"
+#include "lua_extensions/bindings/paths_ext.hpp"
+#include "lua_extensions/lua_module_ext.hpp"
 
 extern "C"
 {
@@ -27,8 +33,16 @@ extern "C"
 #include <cstdlib>
 #include <utility>
 
+std::recursive_mutex& h2m::macos::lua_mutex()
+{
+	static std::recursive_mutex mutex;
+	return mutex;
+}
+
 namespace
 {
+	using h2m::macos::lua_mutex;
+
 	// These offsets were checked against the arm64 game build identified below.
 	static_assert(sizeof(Table) == 0x40 && offsetof(Table, lsizenode) == 0xb &&
 	              offsetof(Table, metatable) == 0x10 && offsetof(Table, array) == 0x18 &&
@@ -102,12 +116,6 @@ namespace
 	const TValue* g_nil_object;
 	const Node* g_dummy_node;
 
-	std::recursive_mutex& manager_mutex()
-	{
-		static std::recursive_mutex mutex;
-		return mutex;
-	}
-
 	template<auto Fn, bool lock = false>
 	struct lua_redirect;
 
@@ -120,7 +128,7 @@ namespace
 		{
 			if constexpr (lock)
 			{
-				const std::scoped_lock guard(manager_mutex());
+				const std::scoped_lock guard(lua_mutex());
 				return game_fn(args...);
 			}
 			else
@@ -161,30 +169,14 @@ namespace
 		return big::hooking::detour_hook_helper::get_original<decltype(Fn)>(game_hook_address<Fn>);
 	}
 
-	class import_module final : public big::lua_module
-	{
-	public:
-		using lua_module::lua_module;
-
-		std::vector<sol::protected_function> pre_import;
-		std::vector<sol::protected_function> post_import;
-
-		void cleanup() override
-		{
-			pre_import.clear();
-			post_import.clear();
-			lua_module::cleanup();
-		}
-	};
-
-	auto import_callbacks(std::vector<sol::protected_function> import_module::* member)
+	auto import_callbacks(std::vector<sol::protected_function> big::lua_module_data_ext::* member)
 	{
 		std::vector<sol::protected_function> callbacks;
 		if (g_manager)
 		{
 			for (const auto& module : g_manager->m_modules)
 			{
-				const auto& registered = static_cast<import_module&>(*module).*member;
+				const auto& registered = static_cast<big::lua_module_ext&>(*module).m_data_ext.*member;
 				callbacks.insert(callbacks.end(), registered.begin(), registered.end());
 			}
 		}
@@ -203,7 +195,7 @@ namespace
 
 	int delete_manager(lua_State* L)
 	{
-		const std::scoped_lock guard(manager_mutex());
+		const std::scoped_lock guard(lua_mutex());
 		if (g_manager && g_manager->lua_state() == L)
 		{
 			delete std::exchange(g_manager, nullptr);
@@ -216,16 +208,16 @@ namespace
 		auto on_import = api.create_named("on_import");
 		on_import.set_function("pre", [](sol::protected_function callback, sol::this_environment env)
 		{
-			if (auto* module = static_cast<import_module*>(big::lua_module::this_from(env)))
+			if (auto* module = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env)))
 			{
-				module->pre_import.push_back(std::move(callback));
+				module->m_data_ext.m_on_pre_import.push_back(std::move(callback));
 			}
 		});
 		on_import.set_function("post", [](sol::protected_function callback, sol::this_environment env)
 		{
-			if (auto* module = static_cast<import_module*>(big::lua_module::this_from(env)))
+			if (auto* module = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env)))
 			{
-				module->post_import.push_back(std::move(callback));
+				module->m_data_ext.m_on_post_import.push_back(std::move(callback));
 			}
 		});
 
@@ -240,6 +232,12 @@ namespace
 		}
 		lua::lpeg::bind(api);
 		lua::luasocket::bind(api);
+
+		h2m::macos::resolve_binding_symbols();
+		lua::paths_ext::bind(api);
+		lua::hades::gpk::bind(api);
+		lua::hades::audio::bind(api);
+		lua::hades::data::bind(state, api);
 
 		// A registry reference keeps the finalizer alive until the game closes its Lua state.
 		auto* L = state.lua_state();
@@ -298,7 +296,7 @@ namespace
 		    files.get_project_folder("config"), files.get_project_folder("plugins_data"),
 		    files.get_project_folder("plugins"), bind_game_lua, plugin_environment);
 		// Enable the watcher when the game has a Lua-thread pump for its queue.
-		manager->init<import_module>(false);
+		manager->init<big::lua_module_ext>(false);
 		g_manager = manager.release();
 		LOG(INFO) << "state is valid";
 	}
@@ -323,7 +321,7 @@ namespace
 
 	int game_loadbuffer(lua_State* L, const char* data, size_t size, const char* name, const char* mode)
 	{
-		const std::scoped_lock guard(manager_mutex());
+		const std::scoped_lock guard(lua_mutex());
 		const auto loadbuffer = original<game_loadbuffer>();
 		const auto release = [](lovely_buffer* patch)
 		{
@@ -359,7 +357,7 @@ namespace
 
 	int game_pcall(lua_State* L, int nargs, int nresults, int errfunc, int ctx, lua_CFunction k)
 	{
-		const std::scoped_lock guard(manager_mutex());
+		const std::scoped_lock guard(lua_mutex());
 		const int function_index = -nargs - 1;
 		if (g_script_import && shares_lua_vm(L, g_script_import->state) && g_script_import->chunk &&
 		    g_script_import->chunk == lua_topointer(L, function_index))
@@ -375,7 +373,7 @@ namespace
 
 	void* game_malloc(void* ud, void* ptr, size_t old_size, size_t new_size)
 	{
-		const std::scoped_lock guard(manager_mutex());
+		const std::scoped_lock guard(lua_mutex());
 		return original<game_malloc>()(ud, ptr, old_size, new_size);
 	}
 
@@ -387,7 +385,7 @@ namespace
 
 	void game_load_script(const char* filename)
 	{
-		const std::scoped_lock guard(manager_mutex());
+		const std::scoped_lock guard(lua_mutex());
 		const auto load = original<game_load_script>();
 		struct restore_import
 		{
@@ -414,7 +412,7 @@ namespace
 		}
 
 		script_import script{*g_game_state, filename, nullptr, {}};
-		for (auto& callback : import_callbacks(&import_module::pre_import))
+		for (auto& callback : import_callbacks(&big::lua_module_data_ext::m_on_pre_import))
 		{
 			auto result = callback(filename, script.environment ? sol::object(*script.environment) : sol::make_object(script.state, sol::lua_nil));
 			if (result.valid() && result.get_type() == sol::type::table)
@@ -427,7 +425,7 @@ namespace
 		load(filename);
 		g_script_import = nullptr;
 
-		for (auto& callback : import_callbacks(&import_module::post_import))
+		for (auto& callback : import_callbacks(&big::lua_module_data_ext::m_on_post_import))
 		{
 			callback(filename);
 		}
@@ -520,7 +518,7 @@ void h2m_init_game_lua()
 	} stop;
 
 	static big::byte_patch_manager byte_patches;
-	const std::scoped_lock guard(manager_mutex());
+	const std::scoped_lock guard(lua_mutex());
 	// Disabled detours stay registered after a failure. The macOS loader creates only one hooking object.
 	auto hooking = std::make_unique<big::hooking>();
 	for (const auto& hook : hooks)

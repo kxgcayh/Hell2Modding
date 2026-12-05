@@ -1,4 +1,7 @@
-#include "audio.hpp"
+#ifdef __APPLE__
+#include <lua/lua_manager.hpp>
+#endif
+#include "gpk.hpp"
 
 #include <hades2/pdb_symbol_map.hpp>
 #include <hooks/hooking.hpp>
@@ -21,7 +24,7 @@ namespace lua::hades::gpk
 			return {};
 		}
 
-		static auto LZ4_decompress_safe = big::hades2_symbol_to_address["LZ4_decompress_safe"].as_func<__int64(const char *, char *, int, int)>();
+		static auto LZ4_decompress_safe = big::hades2_symbol_to_address["LZ4_decompress_safe"].as_func<int(const char *, char *, int, int)>();
 
 		std::vector<gpk_pack_entry> entries;
 
@@ -166,6 +169,12 @@ namespace lua::hades::gpk
 
 	void bind(sol::table &state)
 	{
+#ifdef __APPLE__
+		if (!big::hades2_symbol_to_address["LZ4_decompress_safe"])
+		{
+			return;
+		}
+#endif
 		auto ns = state.create_named("gpk");
 		ns.set_function("decompress_folder", decompress_folder);
 		ns.set_function("decompress_file", decompress_file);

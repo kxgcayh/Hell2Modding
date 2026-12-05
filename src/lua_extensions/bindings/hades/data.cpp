@@ -1,18 +1,30 @@
+#ifdef __APPLE__
+#include <lua/lua_manager.hpp>
+#endif
 #include "data.hpp"
 
+#ifdef _WIN32
 #include "hades_ida.hpp"
+#else
+#include <platform/macos/game_bindings.hpp>
+#include <cmath>
+#include <set>
+#endif
 #include "sjson_overlay.hpp"
 
 #include <cstdlib>
 #include <hades2/pdb_symbol_map.hpp>
 #include <hooks/hooking.hpp>
 #include <lua/lua_manager.hpp>
+#ifdef _WIN32
 #include <lua_extensions/lua_manager_extension.hpp>
+#endif
 #include <lua_extensions/lua_module_ext.hpp>
 #include <memory/gm_address.hpp>
 #include <mutex>
 #include <string/string.hpp>
 
+#ifdef _WIN32
 namespace sgg
 {
 	enum class PackageGroup : __int8
@@ -22,12 +34,15 @@ namespace sgg
 		Base    = 0x2,
 	};
 } // namespace sgg
+#endif
 
 extern std::unordered_map<std::string, std::string> additional_map_files;
 
 #include "hades2/plugin_file_registry.hpp"
 
+#ifdef _WIN32
 extern int ends_with(const char* str, const char* suffix);
+#endif
 
 // Defined in main.cpp: file redirect maps for custom GPK/PKG assets
 extern std::unordered_map<std::string, std::string> additional_granny_files;
@@ -40,6 +55,35 @@ namespace lua::hades::data
 
 	static ankerl::unordered_dense::map<HashGuidIdType, std::vector<HashGuidIdType>> g_load_packages_overrides;
 
+#ifdef __APPLE__
+	static void* load_package_target()
+	{
+		static auto* const target = big::hades2_symbol_to_address["sgg::GameAssetManager::LoadPackage"].as<void*>();
+		return target;
+	}
+
+	// StringIntern initializes a 0xc00000-byte string buffer on the supported game build.
+	static constexpr size_t hash_string_capacity = 0xc00000;
+
+	static bool valid_hash_guid(lua_Number hash_guid)
+	{
+		return hash_guid >= 0 && hash_guid < hash_string_capacity && std::trunc(hash_guid) == hash_guid;
+	}
+
+	static big::lua_module_ext* inactive_registration(std::string_view function, sol::this_environment env)
+	{
+		const std::scoped_lock guard(h2m::macos::lua_mutex());
+		auto* mod = static_cast<big::lua_module_ext*>(big::lua_module::this_from(env));
+		static std::set<std::pair<std::string, std::string_view>> warned;
+		const std::string guid = mod ? mod->guid() : "game";
+		if (warned.emplace(guid, function).second)
+		{
+			LOG(WARNING) << guid << ": rom.data." << function << " is inactive on macOS";
+		}
+		return mod;
+	}
+#endif
+
 	// Lua API: Function
 	// Table: data
 	// Name: get_string_from_hash_guid
@@ -47,9 +91,20 @@ namespace lua::hades::data
 	// Returns: string: Returns the string corresponding to the provided hash value.
 	static const char* get_string_from_hash_guid(lua_Number hash_guid)
 	{
+#ifdef _WIN32
 		static auto gStringBuffer = *big::hades2_symbol_to_address["sgg::HashGuid::gStringBuffer"].as<const char**>();
 
 		return &gStringBuffer[(HashGuidIdType)hash_guid];
+#else
+		static const auto buffer_address = big::hades2_symbol_to_address["sgg::HashGuid::gStringBuffer"].as<const char* const*>();
+		if (!buffer_address || !*buffer_address || !valid_hash_guid(hash_guid))
+		{
+			return nullptr;
+		}
+		const auto offset = static_cast<HashGuidIdType>(hash_guid);
+		const auto* value = *buffer_address + offset;
+		return std::memchr(value, '\0', hash_string_capacity - offset) ? value : nullptr;
+#endif
 	}
 
 	// Lua API: Function
@@ -59,15 +114,21 @@ namespace lua::hades::data
 	// Returns: number: Returns the hash guid corresponding to the provided string value.
 	HashGuidIdType get_hash_guid_from_string(std::string str)
 	{
+#ifdef _WIN32
 		static auto Lookup = *big::hades2_symbol_to_address["sgg::HashGuid::Lookup"].as_func<sgg::HashGuid*(sgg::HashGuid*, const char*, size_t)>();
 		sgg::HashGuid res{};
 		Lookup(&res, str.c_str(), str.size());
 
 		return res.mId;
+#else
+		static const auto lookup = big::hades2_symbol_to_address["sgg::HashGuid::Lookup"].as_func<sgg::HashGuid(const char*, size_t)>();
+		return lookup ? lookup(str.c_str(), str.size()).mId : 0;
+#endif
 	}
 
 	static void hook_LoadPackage(void* this_, sgg::HashGuid packageName, sgg::PackageGroup group)
 	{
+#ifdef _WIN32
 		std::scoped_lock l(g_load_packages_overrides_mutex);
 
 		// Example logs:
@@ -89,6 +150,24 @@ namespace lua::hades::data
 		{
 			big::g_hooking->get_original<hook_LoadPackage>()(this_, packageName, group);
 		}
+#else
+		using load_package = decltype(&hook_LoadPackage);
+		const auto original = big::hooking::detour_hook_helper::get_original<load_package>(load_package_target());
+		std::unique_lock lock(g_load_packages_overrides_mutex);
+		const auto it = g_load_packages_overrides.find(packageName.mId);
+		if (it == g_load_packages_overrides.end())
+		{
+			lock.unlock();
+			original(this_, packageName, group);
+			return;
+		}
+		const auto overrides = it->second;
+		lock.unlock();
+		for (const auto id : overrides)
+		{
+			original(this_, sgg::HashGuid{.mId = id}, group);
+		}
+#endif
 	}
 
 	// Lua API: Function
@@ -98,16 +177,35 @@ namespace lua::hades::data
 	// Returns: table<number>: A table of HashGuid values that replace the input.
 	// Returns the override list for the given HashGuid. If LoadPackage(hash_guid)
 	// is called, each HashGuid in this list will be loaded instead.
-	static sol::table load_package_overrides_get(lua_Number hash_guid)
+	static sol::table load_package_overrides_get(lua_Number hash_guid
+#ifdef __APPLE__
+	    , sol::this_state state
+#endif
+	)
 	{
 		std::scoped_lock l(g_load_packages_overrides_mutex);
 
+#ifdef _WIN32
 		auto res = sol::table(big::g_lua_manager->lua_state(), sol::create);
 
 		for (const auto id : g_load_packages_overrides[(HashGuidIdType)hash_guid])
 		{
 			res.add((lua_Number)id);
 		}
+#else
+		auto res = sol::table(state, sol::create);
+		if (valid_hash_guid(hash_guid))
+		{
+			const auto it = g_load_packages_overrides.find(static_cast<HashGuidIdType>(hash_guid));
+			if (it != g_load_packages_overrides.end())
+			{
+				for (const auto id : it->second)
+				{
+					res.add(static_cast<lua_Number>(id));
+				}
+			}
+		}
+#endif
 
 		return res;
 	}
@@ -132,8 +230,18 @@ namespace lua::hades::data
 
 		std::stringstream ss;
 
+#ifdef _WIN32
 		ss << "Overrides for " << (HashGuidIdType)hash_guid << "(" << get_string_from_hash_guid(hash_guid) << ")"
 		   << ": ";
+#else
+		if (!valid_hash_guid(hash_guid))
+		{
+			LOG(ERROR) << "Invalid package HashGuid: " << hash_guid;
+			return;
+		}
+		const auto* name = get_string_from_hash_guid(hash_guid);
+		ss << "Overrides for " << static_cast<HashGuidIdType>(hash_guid) << "(" << (name ? name : "") << "): ";
+#endif
 
 		bool first = true;
 
@@ -141,6 +249,13 @@ namespace lua::hades::data
 		{
 			if (v.is<lua_Number>())
 			{
+#ifdef __APPLE__
+				if (!valid_hash_guid(v.as<lua_Number>()))
+				{
+					LOG(ERROR) << "Invalid override HashGuid: " << v.as<lua_Number>();
+					continue;
+				}
+#endif
 				const auto id = (HashGuidIdType)v.as<lua_Number>();
 				g_load_packages_overrides[hash_guid].push_back(id);
 
@@ -169,12 +284,22 @@ namespace lua::hades::data
 	// ```lua
 	// rom.data.add_granny_file("Melinoe.gpk", "C:/path/to/plugins_data/CG3HBuilder/Melinoe.gpk")
 	// ```
-	static void add_granny_file(const std::string& filename, const std::string& full_path)
+	static void add_granny_file(const std::string& filename, const std::string& full_path
+#ifdef __APPLE__
+	    , sol::this_environment env
+#endif
+	)
 	{
+#ifdef __APPLE__
+		inactive_registration("add_granny_file", env);
+		const std::unique_lock lock(g_plugin_files_mutex);
+#endif
 		// Explicitly not checking for duplicates/overrides as the only way mods currently work are by
 		// replacing vanilla .gpk files.
 		additional_granny_files[filename] = full_path;
+#ifdef _WIN32
 		LOG(INFO) << "Adding to granny files (runtime): " << full_path;
+#endif
 	}
 
 	// Lua API: Function
@@ -192,8 +317,13 @@ namespace lua::hades::data
 	// rom.data.add_package_file("MyMod.pkg", "C:/path/to/plugins_data/MyMod/Packages/1080p/MyMod.pkg")
 	// rom.data.add_package_file("MyMod.pkg_manifest", "C:/path/to/plugins_data/MyMod/Packages/1080p/MyMod.pkg_manifest")
 	// ```
-	static void add_package_file(const std::string& filename, const std::string& full_path)
+	static void add_package_file(const std::string& filename, const std::string& full_path
+#ifdef __APPLE__
+	    , sol::this_environment env
+#endif
+	)
 	{
+#ifdef _WIN32
 		if (std::filesystem::path vanilla_path;
 		    sjson_overlay::replaces_vanilla_file((char*)(std::filesystem::path(full_path).parent_path() / filename).u8string().c_str(), vanilla_path))
 		{
@@ -203,13 +333,20 @@ namespace lua::hades::data
 			           << "Give the file a unique name, ideally including your AuthorName-ModName.";
 			return;
 		}
+#else
+		inactive_registration("add_package_file", env);
+		const std::unique_lock lock(g_plugin_files_mutex);
+#endif
 
 		const std::string parent_dir = (char*)std::filesystem::path(full_path).parent_path().filename().u8string().c_str();
 
 		additional_package_files[filename].add(parent_dir, full_path);
+#ifdef _WIN32
 		LOG(INFO) << "Adding to package files (runtime): " << full_path;
+#endif
 	}
 
+#ifdef _WIN32
 	static std::unordered_map<void*, std::filesystem::path> g_sjson_FileStream_to_filepath;
 	static constexpr size_t g_sjson_size_multiplier_for_patches = 8;
 
@@ -422,6 +559,7 @@ namespace lua::hades::data
 
 		return size_read;
 	}
+#endif
 
 	// Lua API: Function
 	// Table: data
@@ -430,9 +568,14 @@ namespace lua::hades::data
 	// Param: file_path_being_read: string: optional. Use only if you want your lua function to be called for a given file_path.
 	static void on_sjson_read_as_string_no_path_filter(sol::protected_function func, sol::this_environment env)
 	{
+#ifdef _WIN32
 		std::scoped_lock l(big::lua_manager_extension::g_manager_mutex);
 
 		auto mod = (big::lua_module_ext*)big::lua_module::this_from(env);
+#else
+		std::scoped_lock l(h2m::macos::lua_mutex());
+		auto* mod = inactive_registration("on_sjson_read_as_string", env);
+#endif
 		if (mod)
 		{
 			mod->m_data_ext.m_on_sjson_game_data_read.emplace_back("", true, func);
@@ -441,9 +584,14 @@ namespace lua::hades::data
 
 	static void on_sjson_read_as_string_with_path_filter(sol::protected_function func, const std::string& file_path_being_read, sol::this_environment env)
 	{
+#ifdef _WIN32
 		std::scoped_lock l(big::lua_manager_extension::g_manager_mutex);
 
 		auto mod = (big::lua_module_ext*)big::lua_module::this_from(env);
+#else
+		std::scoped_lock l(h2m::macos::lua_mutex());
+		auto* mod = inactive_registration("on_sjson_read_as_string", env);
+#endif
 		if (mod)
 		{
 			mod->m_data_ext.m_on_sjson_game_data_read.emplace_back(file_path_being_read, true, func);
@@ -497,6 +645,7 @@ namespace lua::hades::data
 
 	void bind(sol::state_view& state, sol::table& lua_ext)
 	{
+#ifdef _WIN32
 		{
 			static auto hook_ = big::hooking::detour_hook_helper::add<hook_sgg_PlatformFile_CreateStreamWithRetry>("", big::hades2_symbol_to_address["sgg::PlatformFile::CreateStreamWithRetry"]);
 		}
@@ -538,6 +687,44 @@ namespace lua::hades::data
 
 		ns.set_function("load_package_overrides_get", load_package_overrides_get);
 		ns.set_function("load_package_overrides_set", load_package_overrides_set);
+#else
+		static const bool package_hook_ready = []
+		{
+			auto* const target = load_package_target();
+			if (!target)
+			{
+				return false;
+			}
+			big::hooking::detour_hook_helper::add("data LoadPackage", target,
+			    reinterpret_cast<void*>(&hook_LoadPackage));
+			if (!big::hooking::detour_hook_helper::is_enabled(target))
+			{
+				LOG(ERROR) << "Package overrides disabled: LoadPackage detour failed";
+				return false;
+			}
+			return true;
+		}();
+
+		auto ns = lua_ext.create_named("data");
+		ns.set_function("on_sjson_read_as_string", sol::overload(on_sjson_read_as_string_no_path_filter, on_sjson_read_as_string_with_path_filter));
+		if (big::hades2_symbol_to_address["sgg::GameDataManager::ReadGameData"])
+		{
+			ns.set_function("reload_game_data", reload_game_data);
+		}
+		if (big::hades2_symbol_to_address["sgg::HashGuid::gStringBuffer"])
+		{
+			ns.set_function("get_string_from_hash_guid", get_string_from_hash_guid);
+		}
+		if (big::hades2_symbol_to_address["sgg::HashGuid::Lookup"])
+		{
+			ns.set_function("get_hash_guid_from_string", get_hash_guid_from_string);
+		}
+		if (package_hook_ready)
+		{
+			ns.set_function("load_package_overrides_get", load_package_overrides_get);
+			ns.set_function("load_package_overrides_set", load_package_overrides_set);
+		}
+#endif
 		ns.set_function("add_granny_file", add_granny_file);
 		ns.set_function("add_package_file", add_package_file);
 
@@ -560,6 +747,7 @@ namespace lua::hades::data
 		// Give every file a unique name by adding the author and mod name after the base name, such as `Foo.AuthorName-ModName.sjson`.
 		// At startup, Hell2Modding automatically scans every mod's <SJSON_DATA_DIR_NAME> directory and registers any .sjson files found.
 		// Use this function to dynamically register files created during the current session (e.g. a first-time install placing a file into plugins_data).
+#ifdef _WIN32
 		ns.set_function("register_sjson_file", [](const std::string& absolute_path) -> bool {
 			std::string normalized = sjson_overlay::normalize_path(absolute_path);
 			const std::string marker = std::string(sjson_overlay::SJSON_DATA_DIR_NAME) + "/";
@@ -614,6 +802,31 @@ namespace lua::hades::data
 			LOG(INFO) << "Adding file redirect: " << normalized << " -> " << absolute_path;
 			return true;
 		});
+#else
+		ns.set_function("register_sjson_file", [](const std::string& path, sol::this_environment env)
+		{
+			if (auto* mod = inactive_registration("register_sjson_file", env))
+			{
+				mod->m_data_ext.m_pending_sjson_files.push_back(path);
+			}
+			return true;
+		});
+		ns.set_function("register_content_directory", [](const std::string& path, sol::this_environment env)
+		{
+			if (auto* mod = inactive_registration("register_content_directory", env))
+			{
+				mod->m_data_ext.m_pending_content_directories.push_back(path);
+			}
+		});
+		ns.set_function("register_file_redirect", [](const std::string& relative_path, const std::string& absolute_path, sol::this_environment env)
+		{
+			if (auto* mod = inactive_registration("register_file_redirect", env))
+			{
+				mod->m_data_ext.m_pending_file_redirects.emplace(relative_path, absolute_path);
+			}
+			return true;
+		});
+#endif
 
 		// Lua API: Function
 		// Table: data
@@ -624,7 +837,15 @@ namespace lua::hades::data
 		// Registers a file for engine injection and redirect. Routes to the appropriate internal registry.
 		// Supported extensions: .map_text, .thing_bin, .bik, .bik_atlas, .fsb, .txt.
 		// SJSON files should use `register_sjson_file` instead.
-		ns.set_function("register_plugin_file", [](const std::string& filename, const std::string& absolute_path) -> bool {
+		ns.set_function("register_plugin_file", [](const std::string& filename, const std::string& absolute_path
+#ifdef __APPLE__
+		    , sol::this_environment env
+#endif
+		) -> bool {
+#ifdef __APPLE__
+			auto* mod = inactive_registration("register_plugin_file", env);
+			const auto ends_with = [](std::string_view filename, std::string_view suffix) { return filename.ends_with(suffix); };
+#endif
 			std::unordered_map<std::string, std::string>* target = nullptr;
 			const char* label = nullptr;
 			bool is_bik = false;
@@ -652,10 +873,17 @@ namespace lua::hades::data
 
 			if (!target && !is_bik)
 			{
+#ifdef __APPLE__
+				if (mod)
+				{
+					mod->m_data_ext.m_pending_plugin_files.emplace(filename, absolute_path);
+				}
+#endif
 				LOG(WARNING) << "register_plugin_file: unsupported extension for '" << filename << "'";
 				return false;
 			}
 
+#ifdef _WIN32
 			const std::string located_as =
 			    (char*)(std::filesystem::path(absolute_path).parent_path() / filename).u8string().c_str();
 
@@ -667,6 +895,7 @@ namespace lua::hades::data
 				           << "Give the file a unique name, ideally including your AuthorName-ModName.";
 				return false;
 			}
+#endif
 
 			std::unique_lock lock(g_plugin_files_mutex);
 
@@ -684,17 +913,30 @@ namespace lua::hades::data
 			}
 			else
 			{
+#ifdef _WIN32
 				if (target->count(filename))
 				{
 					return false;
 				}
 				(*target)[filename] = absolute_path;
+#else
+				target->try_emplace(filename, absolute_path);
+#endif
 			}
 
+#ifdef _WIN32
 			LOG(INFO) << "Adding to " << label << " files: " << absolute_path;
+#endif
 			return true;
 		});
 
+#ifdef __APPLE__
+		if (!state["LoadPackages"].is<sol::protected_function>())
+		{
+			LOG(ERROR) << "LoadPackages wrapper disabled: game Lua function missing";
+			return;
+		}
+#endif
 		state["sol.__h2m_LoadPackages__"] = state["LoadPackages"];
 		// Lua API: Function
 		// Table: game
@@ -707,8 +949,15 @@ namespace lua::hades::data
 		// game.LoadPackages{Name = package_path}
 		// ```
 		state["LoadPackages"] = [](sol::table args, sol::this_environment env_, sol::this_state state_)
+#ifdef __APPLE__
+		    -> sol::protected_function_result
+#endif
 		{
+#ifdef _WIN32
 			std::scoped_lock l(big::lua_manager_extension::g_manager_mutex);
+#else
+			std::scoped_lock l(h2m::macos::lua_mutex());
+#endif
 
 			for (const auto& [k, v] : args)
 			{
@@ -765,8 +1014,13 @@ namespace lua::hades::data
 								    "the owner mod guid in its filename.\nIt is used to guarantee the "
 								    "uniqueness of the name and for internal purposes.\nPackage File Path: {}",
 								    value);
+#ifdef _WIN32
 								MessageBoxA(0, error_msg.c_str(), "Hell2Modding", MB_ICONERROR | MB_OK);
 								TerminateProcess(GetCurrentProcess(), 1);
+#else
+								LOG(ERROR) << error_msg;
+								return {};
+#endif
 							}
 						}
 
@@ -794,8 +1048,13 @@ namespace lua::hades::data
 								    "needed: {}",
 								    (const char*)pkg_manifest_file_path.u8string().c_str(),
 								    stem);
+#ifdef _WIN32
 								MessageBoxA(0, error_msg.c_str(), "Hell2Modding", MB_ICONERROR | MB_OK);
 								TerminateProcess(GetCurrentProcess(), 1);
+#else
+								LOG(ERROR) << error_msg;
+								return {};
+#endif
 							}
 						}
 					}
