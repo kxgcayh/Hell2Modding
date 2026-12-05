@@ -1,5 +1,6 @@
 #include "gui.hpp"
 
+#ifdef _WIN32
 #include "gui/renderer.hpp"
 #include "hooks/hooking.hpp"
 #include "lua/bindings/imgui_window.hpp"
@@ -17,10 +18,20 @@
 #include <memory/gm_address.hpp>
 #include <misc/cpp/imgui_stdlib.h>
 #include <hades2/pdb_symbol_map.hpp>
+#else
+#include <file_manager/file_manager.hpp>
+#include <lua/bindings/imgui_window.hpp>
+#include <lua/lua_manager.hpp>
+#include <fstream>
+#endif
 
 namespace big
 {
+#ifdef _WIN32
 	bool gui::g_is_open = false;
+#else
+	std::atomic_bool gui::g_is_open = false;
+#endif
 	std::filesystem::path gui::g_pref_file_path{};
 	toml::table gui::g_pref_table{};
 	toml::node* gui::g_pref_is_open_at_startup{nullptr};
@@ -28,6 +39,7 @@ namespace big
 
 	gui::gui()
 	{
+#ifdef _WIN32
 		toggle(g_pref_is_open_at_startup->ref<bool>());
 
 		g_renderer->add_dx_callback({[this]
@@ -49,6 +61,9 @@ namespace big
 			    //g_renderer->rescale(g_gui->scale);
 		    });
 
+#else
+		toggle(g_pref_is_open_at_startup && g_pref_is_open_at_startup->ref<bool>());
+#endif
 		g_gui = this;
 	}
 
@@ -62,10 +77,13 @@ namespace big
 		return g_is_open;
 	}
 
+#ifdef _WIN32
 	static bool previous_vsync = true;
 
+#endif
 	void gui::toggle(bool toggle)
 	{
+#ifdef _WIN32
 		auto VSync = big::hades2_symbol_to_address["sgg::ConfigOptions::VSync"].as<bool *>();
 		if (toggle && !g_is_open)
 		{
@@ -85,9 +103,12 @@ namespace big
 			}
 		}
 
+#endif
 		g_is_open = toggle;
 
+#ifdef _WIN32
 		toggle_mouse();
+#endif
 	}
 
 	void gui::dx_init()
@@ -152,6 +173,7 @@ namespace big
 		save_default_style();
 	}
 
+#ifdef _WIN32
 	static bool editing_gui_keybind = false;
 
 	static void print_keybind_callbacks(const std::vector<lua::hades::inputs::keybind_callback>& cbs, const std::string& filter_keybind_text, const std::string& keybind)
@@ -200,6 +222,7 @@ namespace big
 		sgg_color->__s1.b = static_cast<uint8_t>(imgui_color[2] * 255);
 	}
 
+#endif
 	void gui::dx_on_tick()
 	{
 		if (!g_lua_manager)
@@ -213,6 +236,7 @@ namespace big
 
 		g_lua_manager->always_draw_independent_gui();
 
+#ifdef _WIN32
 		if (!g_pref_onboarded->ref<bool>())
 		{
 			static bool onboarding_open = false;
@@ -260,6 +284,7 @@ namespace big
 			}
 		}
 
+#endif
 		if (g_is_open)
 		{
 			if (ImGui::BeginMainMenuBar())
@@ -267,11 +292,16 @@ namespace big
 				ImGui::SetNextWindowSize({400.0f, 0});
 				if (ImGui::BeginMenu("GUI"))
 				{
+#ifdef _WIN32
 					if (ImGui::Checkbox("Open GUI At Startup", &g_pref_is_open_at_startup->ref<bool>()))
+#else
+					if (g_pref_is_open_at_startup && ImGui::Checkbox("Open GUI At Startup", &g_pref_is_open_at_startup->ref<bool>()))
+#endif
 					{
 						save_pref();
 					}
 
+#ifdef _WIN32
 					if (ImGui::Hotkey("Open GUI Keybind", g_gui_toggle))
 					{
 						editing_gui_keybind = true;
@@ -279,6 +309,14 @@ namespace big
 
 					ImGui::Checkbox("Let Game Input Go Through Gui Layer", &lua::hades::inputs::let_game_input_go_through_gui_layer);
 
+#else
+					int key_code = toggle_key_code();
+					if (ImGui::InputInt("Toggle key code", &key_code) && key_code >= 0 && key_code < 128)
+					{
+						g_pref_table.insert_or_assign("toggle_key_code", key_code);
+						save_pref();
+					}
+#endif
 					ImGui::EndMenu();
 				}
 
@@ -296,6 +334,7 @@ namespace big
 					ImGui::EndMenu();
 				}
 
+#ifdef _WIN32
 				if (ImGui::BeginMenu("Keybinds"))
 				{
 					ImGui::Checkbox("Enable Vanilla Debug Keybinds", &lua::hades::inputs::enable_vanilla_debug_keybinds);
@@ -333,6 +372,7 @@ namespace big
 					ImGui::EndMenu();
 				}
 
+#endif
 				if (ImGui::BeginMenu("Windows"))
 				{
 					for (auto& [mod_guid, windows] : lua::window::is_open)
@@ -377,6 +417,7 @@ namespace big
 					ImGui::EndMenu();
 				}
 
+#ifdef _WIN32
 				if (ImGui::BeginMenu("Debug Draw"))
 				{
 					if (ImGui::Checkbox("Draw Extents", &lua::hades::extent::g_draw_extents)){
@@ -447,11 +488,14 @@ namespace big
 					ImGui::EndMenu();
 				}
 
+#endif
 				ImGui::EndMainMenuBar();
 			}
 
+#ifdef _WIN32
 			ImGui::SetMouseCursor(g_gui->g_mouse_cursor);
 
+#endif
 			g_lua_manager->draw_independent_gui();
 
 			/*if (ImGui::Button("Crash it"))
@@ -511,6 +555,7 @@ namespace big
 		ImGui::PopStyleColor(6);
 	}
 
+#ifdef _WIN32
 	void gui::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	{
 		if (msg == WM_KEYUP && wparam == g_gui_toggle.get_vk_value())
@@ -650,6 +695,14 @@ namespace big
 		}
 	}
 
+#else
+	int gui::toggle_key_code()
+	{
+		constexpr int f8_key_code = 100;
+		const auto code = g_pref_table["toggle_key_code"].value_or(f8_key_code);
+		return code >= 0 && code < 128 ? code : f8_key_code;
+	}
+#endif
 	void gui::init_pref()
 	{
 		constexpr int max_attempts = 10;
@@ -696,6 +749,9 @@ namespace big
 				init_node(g_pref_table, g_pref_is_open_at_startup, "is_open_at_startup", false);
 				init_node(g_pref_table, g_pref_onboarded, "onboarded", false);
 
+#ifndef _WIN32
+				g_pref_table.insert_or_assign("toggle_key_code", toggle_key_code());
+#endif
 				save_pref();
 				return; // success, exit function
 			}

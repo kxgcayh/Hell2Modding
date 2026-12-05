@@ -1,6 +1,7 @@
 #include "version.hpp"
 #include "game_bindings.hpp"
 #include "game_content.hpp"
+#include "overlay.hpp"
 
 #include <hooks/hooking.hpp>
 #include <lua/lua_manager.hpp>
@@ -11,6 +12,7 @@
 #include "lua_extensions/bindings/hades/audio.hpp"
 #include "lua_extensions/bindings/hades/data.hpp"
 #include "lua_extensions/bindings/hades/gpk.hpp"
+#include "lua_extensions/bindings/gui_ext.hpp"
 #include "lua_extensions/bindings/lpeg.hpp"
 #include "lua_extensions/bindings/luasocket/luasocket.hpp"
 #include "lua_extensions/bindings/paths_ext.hpp"
@@ -199,6 +201,7 @@ namespace
 		const std::scoped_lock guard(lua_mutex());
 		if (g_manager && g_manager->lua_state() == L)
 		{
+			h2m::macos::reset_overlay_frame();
 			delete std::exchange(g_manager, nullptr);
 		}
 		return 0;
@@ -239,6 +242,7 @@ namespace
 		lua::hades::gpk::bind(api);
 		lua::hades::audio::bind(api);
 		lua::hades::data::bind(state, api);
+		lua::gui_ext::bind(api);
 
 		// A registry reference keeps the finalizer alive until the game closes its Lua state.
 		auto* L = state.lua_state();
@@ -544,5 +548,6 @@ void h2m_init_game_lua()
 
 	static const auto installed_hooks = std::move(hooking);
 	h2m::macos::install_content_hooks(game);
+	h2m::macos::install_overlay(game);
 	LOG(INFO) << "Game Lua hooks enabled";
 }

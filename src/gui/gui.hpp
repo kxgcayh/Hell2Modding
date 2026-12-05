@@ -1,10 +1,19 @@
 #pragma once
 
+#ifdef _WIN32
 #include "input/hotkey.hpp"
+#else
+#include <atomic>
+#include <filesystem>
+#include <gui/imgui_include.hpp>
+#include <toml.hpp>
+#endif
 
 namespace big
 {
+#ifdef _WIN32
 	static inline hotkey g_gui_toggle("gui_toggle", VK_INSERT);
+#endif
 
 	class gui
 	{
@@ -37,15 +46,25 @@ namespace big
 		void push_theme_colors();
 		void pop_theme_colors();
 
+#ifdef _WIN32
 		void wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+#else
+		static int toggle_key_code();
+#endif
 
 		static void init_pref();
 
 	private:
+#ifdef _WIN32
 		static void toggle_mouse();
+#endif
 
 	private:
+#ifdef _WIN32
 		static bool g_is_open;
+#else
+		static std::atomic_bool g_is_open;
+#endif
 
 		static std::filesystem::path g_pref_file_path;
 		static toml::table g_pref_table;
