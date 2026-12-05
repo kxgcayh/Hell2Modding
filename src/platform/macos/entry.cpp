@@ -19,6 +19,10 @@
 #include <memory>
 #include <string_view>
 
+#ifdef H2M_GAME_SMOKETEST
+void h2m_run_game_smoketest();
+#endif
+
 namespace
 {
 	constexpr std::string_view game_executable = "Hades II";
@@ -62,6 +66,9 @@ namespace
 
 			LOG(INFO) << rom::g_project_name << " " << big::version::VERSION_NUMBER << " (" << big::version::GIT_SHA1 << ", "
 			          << big::version::GIT_BRANCH << ") loaded in pid " << getpid() << ", executable " << executable.string();
+#ifdef H2M_GAME_SMOKETEST
+			h2m_run_game_smoketest();
+#endif
 		}
 		catch (const std::exception& error)
 		{

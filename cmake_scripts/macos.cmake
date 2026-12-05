@@ -11,6 +11,16 @@ set(SRC_MACOS
     "${SRC_DIR}/version.cpp"
 )
 
+option(H2M_BUILD_MEMORY_HOOK_SELFTEST "Build the macOS memory and hook host fixture entry point" OFF)
+if (H2M_BUILD_MEMORY_HOOK_SELFTEST)
+    list(APPEND SRC_MACOS "${SRC_DIR}/platform/macos/memory_hook_selftest.cpp")
+endif()
+
+option(H2M_BUILD_GAME_SMOKETEST "Build the in-game memory/hook smoke test (runs with H2M_GAMETEST=1)" OFF)
+if (H2M_BUILD_GAME_SMOKETEST)
+    list(APPEND SRC_MACOS "${SRC_DIR}/platform/macos/game_smoketest.cpp")
+endif()
+
 message(STATUS "Hell2Modding (macOS)")
 # SHARED (MH_DYLIB): DYLD_INSERT_LIBRARIES cannot load an MH_BUNDLE.
 add_library(Hell2Modding SHARED ${SRC_MACOS})
@@ -26,6 +36,7 @@ target_link_libraries(Hell2Modding
         EASTL
         ${LOVELY_LIB}
 )
+target_compile_definitions(Hell2Modding PRIVATE $<$<BOOL:${H2M_BUILD_GAME_SMOKETEST}>:H2M_GAME_SMOKETEST>)
 set_target_properties(Hell2Modding
     PROPERTIES
         COMPILE_WARNING_AS_ERROR ON
