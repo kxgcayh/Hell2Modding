@@ -24,7 +24,11 @@ namespace lua::hades::gpk
 			return {};
 		}
 
+#ifdef __APPLE__
 		static auto LZ4_decompress_safe = big::hades2_symbol_to_address["LZ4_decompress_safe"].as_func<int(const char *, char *, int, int)>();
+#else
+		static auto LZ4_decompress_safe = big::hades2_symbol_to_address["LZ4_decompress_safe"].as_func<__int64(const char *, char *, int, int)>();
+#endif
 
 		std::vector<gpk_pack_entry> entries;
 
