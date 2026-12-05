@@ -1,0 +1,69 @@
+name: Windows build check
+
+# Build-only check for the macOS port: proves the Windows DLL still compiles
+# and links. No release, no publishing.
+on:
+  push:
+    branches: [ci-windows-check, ci-windows-baseline]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msvc:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+          toolset: '14.44'
+
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Configure (fetches RoM and lovely-lib at the pinned commits)
+        run: |
+          Write-Host "MSVC $env:VCToolsVersion"
+          rustc -Vv
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES `
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
+            -DRust_CARGO_TARGET=x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dep in 'rom', 'lovely_lib') {
+            $src = "build/_deps/${dep}-src"
+            if (Test-Path $src) {
+              Write-Host "$dep $(git -C $src remote get-url origin) $(git -C $src log -1 --format='%H')"
+            }
+          }
+
+      - name: Report warning-as-error flags (informational)
+        run: |
+          $commands = Get-Content -Raw build/compile_commands.json | ConvertFrom-Json
+          foreach ($target in 'Hell2Modding', 'ReturnOfModdingBase') {
+            $sources = @($commands | Where-Object { $_.output -match "CMakeFiles[/\\]$target[.]dir[/\\]" })
+            $wx = @($sources | Where-Object { $_.command -match '(?:^|\s)/WX(?:\s|$)' })
+            Write-Host "$target : $($wx.Count) of $($sources.Count) files compiled with /WX"
+          }
+
+      - name: Build
+        run: |
+          cmake --build build --config RelWithDebInfo --target Hell2Modding
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory artifact | Out-Null
+          Copy-Item build/d3d12_.dll artifact/d3d12.dll
+          Copy-Item build/d3d12_.pdb artifact/d3d12.pdb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-${{ github.ref_name }}-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: error
