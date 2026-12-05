@@ -27,6 +27,7 @@ extern "C"
 }
 
 #include <mach-o/loader.h>
+#include <uuid/uuid.h>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +35,12 @@ extern "C"
 #include <csetjmp>
 #include <cstddef>
 #include <cstdlib>
+#include <optional>
 #include <utility>
+
+#ifdef H2M_GAME_SMOKETEST
+void h2m_run_game_smoketest();
+#endif
 
 std::recursive_mutex& h2m::macos::lua_mutex()
 {
@@ -65,15 +71,16 @@ namespace
 	              offsetof(global_State, ud) == 8 && offsetof(global_State, panic) == 0x100 &&
 	              offsetof(global_State, mainthread) == 0x108);
 
-	constexpr std::array<unsigned char, 16> verified_game_uuid = {
+	using game_build_uuid = std::array<unsigned char, 16>;
+	constexpr game_build_uuid verified_game_uuid = {
 	    0x35, 0xcd, 0x2e, 0x50, 0x2d, 0x78, 0x3a, 0x63, 0x83, 0x5b, 0x3e, 0xb1, 0x22, 0x4c, 0x6d, 0x65};
 
-	bool has_verified_layout(const memory::module& game)
+	std::optional<game_build_uuid> read_game_uuid(const memory::module& game)
 	{
 		const auto* header = game.begin().as<const mach_header_64*>();
 		if (!header || header->filetype != MH_EXECUTE || header->cputype != CPU_TYPE_ARM64)
 		{
-			return false;
+			return std::nullopt;
 		}
 
 		auto cursor = reinterpret_cast<const char*>(header + 1);
@@ -83,16 +90,17 @@ namespace
 			const auto* command = reinterpret_cast<const load_command*>(cursor);
 			if (command->cmdsize < sizeof(*command) || command->cmdsize > end - cursor)
 			{
-				return false;
+				return std::nullopt;
 			}
 			if (command->cmd == LC_UUID && command->cmdsize >= sizeof(uuid_command))
 			{
-				const auto* uuid = reinterpret_cast<const uuid_command*>(command);
-				return std::ranges::equal(verified_game_uuid, uuid->uuid);
+				game_build_uuid uuid;
+				std::ranges::copy(reinterpret_cast<const uuid_command*>(command)->uuid, uuid.begin());
+				return uuid;
 			}
 			cursor += command->cmdsize;
 		}
-		return false;
+		return std::nullopt;
 	}
 
 	enum class lovely_status : int32_t
@@ -439,12 +447,27 @@ namespace
 
 void h2m_init_game_lua()
 {
-	const memory::module game("Hades II");
-	if (!game.loaded() || !has_verified_layout(game))
+	const memory::module game("");
+	const auto uuid = read_game_uuid(game);
+	if (uuid != verified_game_uuid)
 	{
-		LOG(ERROR) << "Game Lua hooks disabled: unverified Hades II executable UUID";
+		uuid_string_t found = "unavailable";
+		if (uuid)
+		{
+			uuid_unparse_upper(uuid->data(), found);
+		}
+		LOG(WARNING) << "Unsupported Hades II build (UUID " << found << "). All game hooks disabled.";
 		return;
 	}
+
+#ifdef H2M_GAME_SMOKETEST
+	const char* smoke_test = std::getenv("H2M_GAMETEST");
+	if (smoke_test && std::string_view(smoke_test) == "1")
+	{
+		h2m_run_game_smoketest();
+		return;
+	}
+#endif
 
 	auto hooks = std::array{
 	    redirect<&luaV_execute, true>("_Z12luaV_executeP9lua_State"),
