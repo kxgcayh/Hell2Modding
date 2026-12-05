@@ -16,6 +16,11 @@ if (H2M_BUILD_MEMORY_HOOK_SELFTEST)
     list(APPEND SRC_MACOS "${SRC_DIR}/platform/macos/memory_hook_selftest.cpp")
 endif()
 
+option(H2M_BUILD_LUA_SELFTEST "Build the macOS Lua manager host fixture entry point" OFF)
+if (H2M_BUILD_LUA_SELFTEST)
+    list(APPEND SRC_MACOS "${SRC_DIR}/platform/macos/lua_selftest.cpp")
+endif()
+
 option(H2M_BUILD_GAME_SMOKETEST "Build the in-game memory/hook smoke test (runs with H2M_GAMETEST=1)" OFF)
 if (H2M_BUILD_GAME_SMOKETEST)
     list(APPEND SRC_MACOS "${SRC_DIR}/platform/macos/game_smoketest.cpp")

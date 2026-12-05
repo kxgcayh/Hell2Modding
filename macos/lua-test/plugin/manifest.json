@@ -1,0 +1,7 @@
+{
+    "name": "LuaSelfTest",
+    "version_number": "1.0.0",
+    "website_url": "",
+    "description": "Exercises the macOS Lua manager in a standalone host.",
+    "dependencies": ["Hell2Modding-Hell2Modding-1.0.0"]
+}
